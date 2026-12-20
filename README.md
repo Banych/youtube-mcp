@@ -190,6 +190,6 @@ from fixtures through an injected `fetch`.
 - `lib/github.ts` — the GitHub tools: REST API reads behind the `GH_REPOS` allow-list.
 - `lib/http.ts` — the shared fetch helper with its timeout.
 - `lib/channels.ts` — `YT_CHANNELS` parsing and channel-ID extraction from a page.
-- `lib/youtube-api.ts` — the YouTube Data API: uploads playlists and the Shorts length check.
+- `lib/youtube-api.ts` — the YouTube Data API: uploads playlists, the Shorts length check, and `search_videos` (YouTube search beyond the configured channels; needs `YT_API_KEY`, 100 quota units a call).
 - `lib/json.ts` — reading outside JSON without trusting its shape.
 - `lib/auth.ts` — constant-time bearer-token check.
