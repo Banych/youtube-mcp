@@ -44,7 +44,7 @@ const CALL_BUDGET_MS = 25_000;
 
 function formatVideo(v: Video): string {
   const when = v.published ? `${v.published.slice(0, 16).replace("T", " ")} UTC` : "unknown time";
-  const line = `${when} · ${v.channelTitle} — ${v.title}${v.isShort ? " (Short)" : ""} — ${v.url}`;
+  const line = `${when} · ${v.channelTitle}${v.channelId ? ` [${v.channelId}]` : ""} — ${v.title}${v.isShort ? " (Short)" : ""} — ${v.url}`;
   return v.description ? `${line}\n    ${v.description}` : line;
 }
 
@@ -53,7 +53,7 @@ function formatFound(v: FoundVideo, followed: Set<string>): string {
   const len = v.seconds != null ? `${Math.round(v.seconds / 60)} min` : "length unknown";
   const views = v.views != null ? ` · ${v.views.toLocaleString("en-US")} views` : "";
   const mine = followed.has(v.channelId) ? " (a channel you follow)" : "";
-  const line = `${when} · ${len}${views} · ${v.channelTitle}${mine} — ${v.title} — ${v.url}`;
+  const line = `${when} · ${len}${views} · ${v.channelTitle}${v.channelId ? ` [${v.channelId}]` : ""}${mine} — ${v.title} — ${v.url}`;
   return v.description ? `${line}\n    ${v.description}` : line;
 }
 
