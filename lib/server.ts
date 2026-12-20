@@ -35,6 +35,10 @@ export type Config = {
 
 const readOnly = { readOnlyHint: true, openWorldHint: true } as const;
 
+/** Channels a caller may add per latest_uploads call, and the cap after merging with YT_CHANNELS. Each costs 1 API unit. */
+export const MAX_CALLER_CHANNELS = 100;
+export const MAX_TOTAL_CHANNELS = 140;
+
 /** Each tool call must finish before Vercel's 30 s maxDuration; lookups plan against this. */
 const CALL_BUDGET_MS = 25_000;
 
@@ -87,7 +91,7 @@ export function createServer(getConfig: () => Config, deps: Deps) {
         {
           title: "Latest uploads",
           description:
-            "New videos from the configured YouTube channels, newest first, each with the start of its description on the next line. " +
+            "New videos from the configured YouTube channels (plus any passed in `channels`), newest first, each with the start of its description on the next line. " +
             "Pass `since` (ISO 8601) to get only videos published after that time.",
           inputSchema: z.object({
             since: z.iso
@@ -96,16 +100,32 @@ export function createServer(getConfig: () => Config, deps: Deps) {
               .describe("Only videos published after this time, e.g. 2026-10-29T07:47:00Z"),
             limit: z.number().int().min(1).max(50).default(10),
             includeShorts: z.boolean().default(false),
+            channels: z
+              .array(z.string().min(1).max(200))
+              .max(MAX_CALLER_CHANNELS)
+              .optional()
+              .describe(
+                "Extra channels to read on this call (UC… ids, @handles or channel URLs), e.g. a list ranked from watch history. " +
+                  "Merged with YT_CHANNELS unless channelsMode is \"replace\".",
+              ),
+            channelsMode: z
+              .enum(["add", "replace"])
+              .default("add")
+              .describe("\"add\": YT_CHANNELS plus `channels`; \"replace\": only `channels`."),
           }),
           annotations: readOnly,
         },
-        async ({ since, limit, includeShorts }) => {
-          const { channels, invalid } = parseChannelList(getConfig().channels);
+        async ({ since, limit, includeShorts, channels: asked, channelsMode }) => {
+          const base = channelsMode === "replace" && asked?.length ? "" : getConfig().channels ?? "";
+          const { channels, invalid } = parseChannelList([base, ...(asked ?? [])].join(","));
           if (channels.length === 0) {
             return {
               isError: true,
-              content: [{ type: "text", text: "No channels configured: set YT_CHANNELS on the server." }],
+              content: [{ type: "text", text: "No channels to read: set YT_CHANNELS on the server or pass `channels`." }],
             };
+          }
+          if (channels.length > MAX_TOTAL_CHANNELS) {
+            return fail(`Too many channels (${channels.length}); at most ${MAX_TOTAL_CHANNELS} per call.`);
           }
           const youtubeApiKey = getConfig().youtubeApiKey?.trim() || undefined;
           const { videos, errors, sources } = await latestUploads(

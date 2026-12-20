@@ -137,6 +137,36 @@ describe("MCP endpoint", () => {
     expect(result.content[0].text).toContain("YT_CHANNELS");
   });
 
+  it("latest_uploads reads channels passed by the caller, merged with YT_CHANNELS", async () => {
+    const result = await callTool(setup({ channels: CHANNEL_A }), "latest_uploads", {
+      since: "2026-10-28T12:00:00Z",
+      channels: [CHANNEL_B, CHANNEL_A],
+    });
+    expect(result.content[0].text.split("\n")[0]).toBe("2 video(s) from 2/2 channel(s) since 2026-10-28T12:00:00Z");
+    expect(fetched.filter((u) => u === feedUrl(CHANNEL_A))).toHaveLength(1);
+  });
+
+  it("latest_uploads with channelsMode replace reads only the passed channels", async () => {
+    const result = await callTool(setup(), "latest_uploads", {
+      since: "2026-10-28T12:00:00Z",
+      channels: [CHANNEL_B],
+      channelsMode: "replace",
+    });
+    expect(result.content[0].text.split("\n")[0]).toBe("1 video(s) from 1/1 channel(s) since 2026-10-28T12:00:00Z");
+    expect(fetched).not.toContain(feedUrl(CHANNEL_A));
+  });
+
+  it("latest_uploads reads passed channels when YT_CHANNELS is empty", async () => {
+    const result = await callTool(setup({ channels: "" }), "latest_uploads", { since: "2026-10-28T12:00:00Z", channels: [CHANNEL_A] });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0].text).toContain("from 1/1 channel(s)");
+  });
+
+  it("latest_uploads reports a malformed passed channel without failing the call", async () => {
+    const result = await callTool(setup(), "latest_uploads", { since: "2026-10-28T12:00:00Z", channels: ["not a channel"] });
+    expect(result.content[0].text).toContain("! not: not a channel ID");
+  });
+
   it("porto_weather defaults to today in Lisbon", async () => {
     const result = await callTool(setup(), "porto_weather");
     expect(result.isError).toBeFalsy();
