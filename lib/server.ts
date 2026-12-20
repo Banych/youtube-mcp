@@ -31,13 +31,26 @@ export type Config = {
   githubToken?: string | undefined;
   /** GH_REPOS: the only repos the GitHub tools read, owner/name separated by commas or newlines. */
   githubRepos?: string | undefined;
+  /** YT_MAX_CHANNELS: most channels latest_uploads reads per call (default 250, at most 500). */
+  maxChannels?: string | undefined;
 };
 
 const readOnly = { readOnlyHint: true, openWorldHint: true } as const;
 
-/** Channels a caller may add per latest_uploads call, and the cap after merging with YT_CHANNELS. Each costs 1 API unit. */
-export const MAX_CALLER_CHANNELS = 100;
-export const MAX_TOTAL_CHANNELS = 140;
+/**
+ * Channel cap per latest_uploads call (caller's list merged with YT_CHANNELS).
+ * Each channel costs 1 API unit; channels not read before the call budget runs
+ * out are reported, so the caller can call again. Override with YT_MAX_CHANNELS.
+ */
+export const DEFAULT_MAX_CHANNELS = 250;
+/** Upper bound for YT_MAX_CHANNELS and for the schema of the `channels` argument. */
+export const CHANNELS_CEILING = 500;
+
+export function maxChannels(raw: string | undefined): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_MAX_CHANNELS;
+  return Math.min(n, CHANNELS_CEILING);
+}
 
 /** Each tool call must finish before Vercel's 30 s maxDuration; lookups plan against this. */
 const CALL_BUDGET_MS = 25_000;
@@ -102,7 +115,7 @@ export function createServer(getConfig: () => Config, deps: Deps) {
             includeShorts: z.boolean().default(false),
             channels: z
               .array(z.string().min(1).max(200))
-              .max(MAX_CALLER_CHANNELS)
+              .max(CHANNELS_CEILING)
               .optional()
               .describe(
                 "Extra channels to read on this call (UC… ids, @handles or channel URLs), e.g. a list ranked from watch history. " +
@@ -124,8 +137,9 @@ export function createServer(getConfig: () => Config, deps: Deps) {
               content: [{ type: "text", text: "No channels to read: set YT_CHANNELS on the server or pass `channels`." }],
             };
           }
-          if (channels.length > MAX_TOTAL_CHANNELS) {
-            return fail(`Too many channels (${channels.length}); at most ${MAX_TOTAL_CHANNELS} per call.`);
+          const cap = maxChannels(getConfig().maxChannels);
+          if (channels.length > cap) {
+            return fail(`Too many channels (${channels.length}); at most ${cap} per call (YT_MAX_CHANNELS).`);
           }
           const youtubeApiKey = getConfig().youtubeApiKey?.trim() || undefined;
           const { videos, errors, sources } = await latestUploads(

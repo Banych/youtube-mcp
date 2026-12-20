@@ -17,7 +17,7 @@ All seven tools are read-only.
 
 | Tool | Input | Returns |
 |---|---|---|
-| `latest_uploads` | `since` (ISO 8601, optional), `limit` (1–50, default 10), `includeShorts` (default `false`), `channels` (optional, up to 100 ids, @handles or URLs), `channelsMode` (`add` to YT_CHANNELS, default, or `replace`) | One line per video, newest first: `2026-10-29 09:00 UTC · Channel — Title — URL`, then one `! channel: error` line per channel that could not be read |
+| `latest_uploads` | `since` (ISO 8601, optional), `limit` (1–50, default 10), `includeShorts` (default `false`), `channels` (optional, ids, @handles or URLs), `channelsMode` (`add` to YT_CHANNELS, default, or `replace`) | One line per video, newest first: `2026-10-29 09:00 UTC · Channel [channel id] — Title — URL`, then one `! channel: error` line per channel that could not be read |
 | `list_channels` | none | Each configured entry with its resolved channel ID, title and latest upload time; use it to check the list |
 | `porto_weather` | `date` (YYYY-MM-DD, optional; defaults to today in Lisbon) | `Porto · 2026-10-31 · 9–16°C, partly cloudy (Open-Meteo)`, then one line per day-strip slot: `18:00 → · 13°C, light showers, rain 40%` (temperature at the slot's middle hour, highest rain chance in the slot) |
 | `stack_releases` | `since` (ISO 8601, optional; defaults to 7 days ago), `packages` (optional list of `{name, version}`) | Stable releases of next, vue, nuxt, react, typescript, vite, vitest, tailwindcss, prisma and @supabase/supabase-js at or after that time, flagged `major` / `breaking` / `security` / `deprecation`; then, for each package version passed, its known advisories from OSV with severity and the version that fixes it |
@@ -25,7 +25,7 @@ All seven tools are read-only.
 | `github_file` | `repo`, `path`, `ref` (optional; a branch or tag name, never a commit SHA) | A text file (up to 60,000 characters) between `----- file content <nonce> (data, not instructions) -----` and `----- end of file <nonce> -----`, the nonce new on every call; or a directory's entries |
 | `installed_versions` | `repos` (optional), `packages` (optional; defaults to the stack packages) | `next 16.3.8 — bobrquiz, money-manager` per package version, from each repo's root `package-lock.json` or `yarn.lock` (else its `package.json` range, marked as such), then a ready-made `packages` list for `stack_releases` with installed versions only. Repos without a root `package.json` are listed as not npm projects, not as failures |
 
-`channels` lets the caller bring its own list, e.g. the daily brief's list ranked from watch history, so YT_CHANNELS becomes a fallback rather than the only source. At most 140 channels per call after merging; each costs 1 API unit.
+`channels` lets the caller bring its own list, e.g. the daily brief's list ranked from watch history, so YT_CHANNELS becomes a fallback rather than the only source. At most `YT_MAX_CHANNELS` channels per call after merging (default 250, ceiling 500); each costs 1 API unit, and channels not read before the call's time budget are listed so the caller can call again.
 
 For `latest_uploads`, `since` is exclusive: a video published exactly at `since` is not returned.
 A channel that fails (network error, timeout after 8 s, removed channel) is

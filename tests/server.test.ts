@@ -167,6 +167,13 @@ describe("MCP endpoint", () => {
     expect(result.content[0].text).toContain("! not: not a channel ID");
   });
 
+  it("latest_uploads refuses more channels than YT_MAX_CHANNELS allows", async () => {
+    const ids = Array.from({ length: 3 }, (_, i) => `UC${String(i).padStart(22, "x")}`);
+    const result = await callTool(setup({ channels: "", maxChannels: "2" }), "latest_uploads", { channels: ids, channelsMode: "replace" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("at most 2 per call");
+  });
+
   it("porto_weather defaults to today in Lisbon", async () => {
     const result = await callTool(setup(), "porto_weather");
     expect(result.isError).toBeFalsy();
@@ -280,5 +287,16 @@ describe("MCP endpoint", () => {
     const result = await callTool(handler, "github_activity", { since: "2026-10-30T00:00:00Z" });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("0/1 repos read");
+  });
+});
+
+describe("maxChannels", () => {
+  it("defaults, clamps and ignores junk", async () => {
+    const { maxChannels, DEFAULT_MAX_CHANNELS, CHANNELS_CEILING } = await import("../lib/server");
+    expect(maxChannels(undefined)).toBe(DEFAULT_MAX_CHANNELS);
+    expect(maxChannels("abc")).toBe(DEFAULT_MAX_CHANNELS);
+    expect(maxChannels("0")).toBe(DEFAULT_MAX_CHANNELS);
+    expect(maxChannels("300")).toBe(300);
+    expect(maxChannels("9999")).toBe(CHANNELS_CEILING);
   });
 });
