@@ -107,9 +107,9 @@ describe("MCP endpoint", () => {
     const result = await callTool(setup(), "latest_uploads", { since: "2026-10-28T12:00:00Z" });
     const lines = result.content[0].text.split("\n");
     expect(lines[0]).toBe("2 video(s) from 2/2 channel(s) since 2026-10-28T12:00:00Z");
-    expect(lines[1]).toBe("2026-10-29 09:00 UTC · Alpha & Co — Third — https://www.youtube.com/watch?v=a3");
+    expect(lines[1]).toBe("2026-10-29 09:00 UTC · Alpha & Co [UCaaaaaaaaaaaaaaaaaaaaaa] — Third — https://www.youtube.com/watch?v=a3");
     expect(lines[2]).toBe("    A deep dive into the new feature. Links:");
-    expect(lines[3]).toContain("Bravo — Bravo new");
+    expect(lines[3]).toContain("— Bravo new");
     expect(lines).toHaveLength(4);
   });
 
@@ -135,6 +135,43 @@ describe("MCP endpoint", () => {
     const result = await callTool(setup({ channels: "" }), "latest_uploads");
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("YT_CHANNELS");
+  });
+
+  it("latest_uploads reads channels passed by the caller, merged with YT_CHANNELS", async () => {
+    const result = await callTool(setup({ channels: CHANNEL_A }), "latest_uploads", {
+      since: "2026-10-28T12:00:00Z",
+      channels: [CHANNEL_B, CHANNEL_A],
+    });
+    expect(result.content[0].text.split("\n")[0]).toBe("2 video(s) from 2/2 channel(s) since 2026-10-28T12:00:00Z");
+    expect(fetched.filter((u) => u === feedUrl(CHANNEL_A))).toHaveLength(1);
+  });
+
+  it("latest_uploads with channelsMode replace reads only the passed channels", async () => {
+    const result = await callTool(setup(), "latest_uploads", {
+      since: "2026-10-28T12:00:00Z",
+      channels: [CHANNEL_B],
+      channelsMode: "replace",
+    });
+    expect(result.content[0].text.split("\n")[0]).toBe("1 video(s) from 1/1 channel(s) since 2026-10-28T12:00:00Z");
+    expect(fetched).not.toContain(feedUrl(CHANNEL_A));
+  });
+
+  it("latest_uploads reads passed channels when YT_CHANNELS is empty", async () => {
+    const result = await callTool(setup({ channels: "" }), "latest_uploads", { since: "2026-10-28T12:00:00Z", channels: [CHANNEL_A] });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0].text).toContain("from 1/1 channel(s)");
+  });
+
+  it("latest_uploads reports a malformed passed channel without failing the call", async () => {
+    const result = await callTool(setup(), "latest_uploads", { since: "2026-10-28T12:00:00Z", channels: ["not a channel"] });
+    expect(result.content[0].text).toContain("! not: not a channel ID");
+  });
+
+  it("latest_uploads refuses more channels than YT_MAX_CHANNELS allows", async () => {
+    const ids = Array.from({ length: 3 }, (_, i) => `UC${String(i).padStart(22, "x")}`);
+    const result = await callTool(setup({ channels: "", maxChannels: "2" }), "latest_uploads", { channels: ids, channelsMode: "replace" });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("at most 2 per call");
   });
 
   it("porto_weather defaults to today in Lisbon", async () => {
@@ -250,5 +287,16 @@ describe("MCP endpoint", () => {
     const result = await callTool(handler, "github_activity", { since: "2026-10-30T00:00:00Z" });
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("0/1 repos read");
+  });
+});
+
+describe("maxChannels", () => {
+  it("defaults, clamps and ignores junk", async () => {
+    const { maxChannels, DEFAULT_MAX_CHANNELS, CHANNELS_CEILING } = await import("../lib/server");
+    expect(maxChannels(undefined)).toBe(DEFAULT_MAX_CHANNELS);
+    expect(maxChannels("abc")).toBe(DEFAULT_MAX_CHANNELS);
+    expect(maxChannels("0")).toBe(DEFAULT_MAX_CHANNELS);
+    expect(maxChannels("300")).toBe(300);
+    expect(maxChannels("9999")).toBe(CHANNELS_CEILING);
   });
 });

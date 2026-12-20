@@ -31,16 +31,33 @@ export type Config = {
   githubToken?: string | undefined;
   /** GH_REPOS: the only repos the GitHub tools read, owner/name separated by commas or newlines. */
   githubRepos?: string | undefined;
+  /** YT_MAX_CHANNELS: most channels latest_uploads reads per call (default 250, at most 500). */
+  maxChannels?: string | undefined;
 };
 
 const readOnly = { readOnlyHint: true, openWorldHint: true } as const;
+
+/**
+ * Channel cap per latest_uploads call (caller's list merged with YT_CHANNELS).
+ * Each channel costs 1 API unit; channels not read before the call budget runs
+ * out are reported, so the caller can call again. Override with YT_MAX_CHANNELS.
+ */
+export const DEFAULT_MAX_CHANNELS = 250;
+/** Upper bound for YT_MAX_CHANNELS and for the schema of the `channels` argument. */
+export const CHANNELS_CEILING = 500;
+
+export function maxChannels(raw: string | undefined): number {
+  const n = Number.parseInt(raw ?? "", 10);
+  if (!Number.isFinite(n) || n < 1) return DEFAULT_MAX_CHANNELS;
+  return Math.min(n, CHANNELS_CEILING);
+}
 
 /** Each tool call must finish before Vercel's 30 s maxDuration; lookups plan against this. */
 const CALL_BUDGET_MS = 25_000;
 
 function formatVideo(v: Video): string {
   const when = v.published ? `${v.published.slice(0, 16).replace("T", " ")} UTC` : "unknown time";
-  const line = `${when} · ${v.channelTitle} — ${v.title}${v.isShort ? " (Short)" : ""} — ${v.url}`;
+  const line = `${when} · ${v.channelTitle}${v.channelId ? ` [${v.channelId}]` : ""} — ${v.title}${v.isShort ? " (Short)" : ""} — ${v.url}`;
   return v.description ? `${line}\n    ${v.description}` : line;
 }
 
@@ -49,7 +66,7 @@ function formatFound(v: FoundVideo, followed: Set<string>): string {
   const len = v.seconds != null ? `${Math.round(v.seconds / 60)} min` : "length unknown";
   const views = v.views != null ? ` · ${v.views.toLocaleString("en-US")} views` : "";
   const mine = followed.has(v.channelId) ? " (a channel you follow)" : "";
-  const line = `${when} · ${len}${views} · ${v.channelTitle}${mine} — ${v.title} — ${v.url}`;
+  const line = `${when} · ${len}${views} · ${v.channelTitle}${v.channelId ? ` [${v.channelId}]` : ""}${mine} — ${v.title} — ${v.url}`;
   return v.description ? `${line}\n    ${v.description}` : line;
 }
 
@@ -87,7 +104,7 @@ export function createServer(getConfig: () => Config, deps: Deps) {
         {
           title: "Latest uploads",
           description:
-            "New videos from the configured YouTube channels, newest first, each with the start of its description on the next line. " +
+            "New videos from the configured YouTube channels (plus any passed in `channels`), newest first, each with the start of its description on the next line. " +
             "Pass `since` (ISO 8601) to get only videos published after that time.",
           inputSchema: z.object({
             since: z.iso
@@ -96,16 +113,33 @@ export function createServer(getConfig: () => Config, deps: Deps) {
               .describe("Only videos published after this time, e.g. 2026-10-29T07:47:00Z"),
             limit: z.number().int().min(1).max(50).default(10),
             includeShorts: z.boolean().default(false),
+            channels: z
+              .array(z.string().min(1).max(200))
+              .max(CHANNELS_CEILING)
+              .optional()
+              .describe(
+                "Extra channels to read on this call (UC… ids, @handles or channel URLs), e.g. a list ranked from watch history. " +
+                  "Merged with YT_CHANNELS unless channelsMode is \"replace\".",
+              ),
+            channelsMode: z
+              .enum(["add", "replace"])
+              .default("add")
+              .describe("\"add\": YT_CHANNELS plus `channels`; \"replace\": only `channels`."),
           }),
           annotations: readOnly,
         },
-        async ({ since, limit, includeShorts }) => {
-          const { channels, invalid } = parseChannelList(getConfig().channels);
+        async ({ since, limit, includeShorts, channels: asked, channelsMode }) => {
+          const base = channelsMode === "replace" && asked?.length ? "" : getConfig().channels ?? "";
+          const { channels, invalid } = parseChannelList([base, ...(asked ?? [])].join(","));
           if (channels.length === 0) {
             return {
               isError: true,
-              content: [{ type: "text", text: "No channels configured: set YT_CHANNELS on the server." }],
+              content: [{ type: "text", text: "No channels to read: set YT_CHANNELS on the server or pass `channels`." }],
             };
+          }
+          const cap = maxChannels(getConfig().maxChannels);
+          if (channels.length > cap) {
+            return fail(`Too many channels (${channels.length}); at most ${cap} per call (YT_MAX_CHANNELS).`);
           }
           const youtubeApiKey = getConfig().youtubeApiKey?.trim() || undefined;
           const { videos, errors, sources } = await latestUploads(

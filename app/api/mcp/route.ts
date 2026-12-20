@@ -11,6 +11,7 @@ const handler = createServer(
     youtubeApiKey: process.env.YT_API_KEY,
     githubToken: process.env.GITHUB_TOKEN,
     githubRepos: process.env.GH_REPOS,
+    maxChannels: process.env.YT_MAX_CHANNELS,
   }),
   { fetch },
 );
