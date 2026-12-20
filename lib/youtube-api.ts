@@ -103,3 +103,96 @@ export async function markShorts(videos: Video[], key: string, deps: Deps): Prom
     }),
   );
 }
+
+/** search.list costs 100 quota units a call (videos.list 1), so a daily brief can afford a few. */
+export const SEARCH_MAX = 15;
+
+export type SearchOptions = {
+  query: string;
+  /** ISO 8601; only videos published after it. */
+  publishedAfter?: string;
+  order?: "relevance" | "date" | "viewCount";
+  /** YouTube's buckets: short < 4 min, medium 4–20 min, long > 20 min. */
+  duration?: "any" | "short" | "medium" | "long";
+  max?: number;
+  /** ISO 639-1, e.g. "en" or "ru": prefers results in that language. */
+  language?: string;
+};
+
+export type FoundVideo = Video & { seconds: number | null; views: number | null };
+
+export function searchUrl(o: SearchOptions): string {
+  const params = new URLSearchParams({
+    part: "snippet",
+    type: "video",
+    q: o.query,
+    maxResults: String(Math.min(Math.max(o.max ?? 10, 1), SEARCH_MAX)),
+    order: o.order ?? "relevance",
+    safeSearch: "none",
+  });
+  if (o.publishedAfter) params.set("publishedAfter", new Date(o.publishedAfter).toISOString());
+  if (o.duration && o.duration !== "any") params.set("videoDuration", o.duration);
+  if (o.language) params.set("relevanceLanguage", o.language);
+  return `${API_BASE}/search?${params}`;
+}
+
+export function detailsUrl(ids: string[]): string {
+  const params = new URLSearchParams({ part: "contentDetails,statistics,player", id: ids.join(","), maxWidth: "480" });
+  return `${API_BASE}/videos?${params}`;
+}
+
+/**
+ * YouTube search for videos beyond the configured channels: one search.list call, then one
+ * videos.list call for length, views and the Shorts check (Shorts are dropped). Results keep
+ * YouTube's order.
+ */
+export async function searchVideos(o: SearchOptions, key: string, deps: Deps): Promise<FoundVideo[]> {
+  const items = arr(obj(JSON.parse(await get(searchUrl(o), deps, withKey(key)))).items);
+  const videos = items.flatMap((item): Video[] => {
+    const snippet = obj(obj(item).snippet);
+    const v = cleanVideo(
+      {
+        id: str(obj(obj(item).id).videoId) ?? "",
+        title: decodeEntities(str(snippet.title) ?? ""),
+        description: decodeEntities(str(snippet.description) ?? ""),
+        channelId: str(snippet.channelId) ?? "",
+        channelTitle: decodeEntities(str(snippet.channelTitle) ?? ""),
+        published: str(snippet.publishedAt) ?? "",
+        isShort: false,
+      },
+      { channelId: "", channelTitle: "" },
+    );
+    return v ? [v] : [];
+  });
+  if (!videos.length) return [];
+  const details = new Map<string, { seconds: number | null; views: number | null; short: boolean }>();
+  try {
+    const found = arr(obj(JSON.parse(await get(detailsUrl(videos.map((v) => v.id)), deps, withKey(key)))).items);
+    for (const item of found) {
+      const id = str(obj(item).id);
+      if (!id) continue;
+      const seconds = durationSeconds(str(obj(obj(item).contentDetails).duration) ?? "");
+      const viewsRaw = Number(str(obj(obj(item).statistics).viewCount) ?? NaN);
+      const player = obj(obj(item).player);
+      const w = Number(player.embedWidth),
+        h = Number(player.embedHeight);
+      details.set(id, {
+        seconds,
+        views: Number.isFinite(viewsRaw) ? viewsRaw : null,
+        short: seconds != null && seconds > 0 && seconds <= SHORT_MAX_SECONDS && h > w && w > 0,
+      });
+    }
+  } catch {
+    // Length and views are extras; the search results still stand without them.
+  }
+  return videos
+    .filter((v) => !details.get(v.id)?.short)
+    .map((v) => ({ ...v, seconds: details.get(v.id)?.seconds ?? null, views: details.get(v.id)?.views ?? null }));
+}
+
+/** search.list returns HTML-escaped snippets ("Tom &amp; Jerry"); playlistItems does not. */
+function decodeEntities(s: string): string {
+  return s.replace(/&(amp|lt|gt|quot|#39|#x27);/g, (_, e: string) =>
+    ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#x27": "'" })[e] ?? _,
+  );
+}

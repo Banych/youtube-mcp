@@ -80,7 +80,7 @@ describe("MCP endpoint", () => {
     expect(status).toBe(401);
   });
 
-  it("lists the seven read-only tools", async () => {
+  it("lists the eight read-only tools", async () => {
     const handler = setup();
     await rpc(handler, "initialize", {
       protocolVersion: "2025-06-18",
@@ -97,6 +97,7 @@ describe("MCP endpoint", () => {
       "latest_uploads",
       "list_channels",
       "porto_weather",
+      "search_videos",
       "stack_releases",
     ]);
     expect(tools.every((t) => t.annotations?.readOnlyHint)).toBe(true);

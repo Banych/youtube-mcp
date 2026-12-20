@@ -18,6 +18,7 @@ import { formatStack, NPM_NAME, STACK, stackReport } from "./stack";
 import { formatForecast, getForecast, localDate, PORTO } from "./weather";
 import { errorMessage, type Deps } from "./http";
 import { describeChannels, latestUploads, type ChannelError } from "./youtube";
+import { SEARCH_MAX, searchVideos, type FoundVideo } from "./youtube-api";
 
 export type Config = {
   /** Raw YT_CHANNELS value: channel IDs, @handles or channel URLs. */
@@ -40,6 +41,15 @@ const CALL_BUDGET_MS = 25_000;
 function formatVideo(v: Video): string {
   const when = v.published ? `${v.published.slice(0, 16).replace("T", " ")} UTC` : "unknown time";
   const line = `${when} · ${v.channelTitle} — ${v.title}${v.isShort ? " (Short)" : ""} — ${v.url}`;
+  return v.description ? `${line}\n    ${v.description}` : line;
+}
+
+function formatFound(v: FoundVideo, followed: Set<string>): string {
+  const when = v.published ? v.published.slice(0, 10) : "unknown date";
+  const len = v.seconds != null ? `${Math.round(v.seconds / 60)} min` : "length unknown";
+  const views = v.views != null ? ` · ${v.views.toLocaleString("en-US")} views` : "";
+  const mine = followed.has(v.channelId) ? " (a channel you follow)" : "";
+  const line = `${when} · ${len}${views} · ${v.channelTitle}${mine} — ${v.title} — ${v.url}`;
   return v.description ? `${line}\n    ${v.description}` : line;
 }
 
@@ -111,6 +121,54 @@ export function createServer(getConfig: () => Config, deps: Deps) {
             ...formatErrors(errors, invalid),
           ];
           return { content: [{ type: "text", text: lines.join("\n") }] };
+        },
+      );
+
+      server.registerTool(
+        "search_videos",
+        {
+          title: "Search videos",
+          description:
+            "Search all of YouTube (not only the configured channels) for videos, Shorts left out, each with its date, " +
+            "length, views and the start of its description. Videos from configured channels are marked. Needs YT_API_KEY; " +
+            "each call costs 100 of the key's 10,000 daily quota units, so search a few focused queries, not many.",
+          inputSchema: z.object({
+            query: z.string().min(2).max(200).describe("What to look for, e.g. \"Claude Code subagents tutorial\""),
+            since: z.iso
+              .datetime({ offset: true })
+              .optional()
+              .describe("Only videos published after this time, e.g. 2026-12-13T00:00:00Z"),
+            order: z.enum(["relevance", "date", "viewCount"]).default("relevance"),
+            duration: z
+              .enum(["any", "short", "medium", "long"])
+              .default("any")
+              .describe("YouTube's buckets: short under 4 min, medium 4 to 20 min, long over 20 min"),
+            language: z
+              .string()
+              .regex(/^[a-z]{2}$/)
+              .optional()
+              .describe("Prefer results in this language (ISO 639-1, e.g. en or ru)"),
+            limit: z.number().int().min(1).max(SEARCH_MAX).default(10),
+          }),
+          annotations: readOnly,
+        },
+        async ({ query, since, order, duration, language, limit }) => {
+          const key = getConfig().youtubeApiKey?.trim();
+          if (!key) return fail("search_videos needs YT_API_KEY on the server.");
+          const followed = new Set(
+            parseChannelList(getConfig().channels).channels.flatMap((c) => (c.kind === "id" ? [c.id] : [])),
+          );
+          try {
+            const found = await searchVideos(
+              { query, publishedAfter: since, order, duration, language, max: limit },
+              key,
+              { ...deps, deadline: Date.now() + CALL_BUDGET_MS },
+            );
+            const head = `${found.length} video(s) for "${query.replace(/\s+/g, " ").slice(0, 200)}"` + (since ? ` since ${since}` : "");
+            return { content: [{ type: "text", text: [head, ...found.map((v) => formatFound(v, followed))].join("\n") }] };
+          } catch (e) {
+            return fail(`YouTube search failed: ${errorMessage(e)}`);
+          }
         },
       );
 
